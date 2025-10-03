@@ -722,6 +722,24 @@ class TestDefectOpenWithReplyFilter:
         assert defect2.description not in response.data.decode()
         logout(test_client)
 
+    def test_filter_open_with_reply_defect_hidden_last_comment_by_current_user(self, test_client):
+        # Scenario 2b: Defect is 'open', last comment by current user -> HIDDEN
+        login(test_client, self.admin_username, 'password')
+
+        defect2b = Defect(description="S2b Open Defect Last Reply by Admin", project_id=self.project_id, creator_id=self.creator_user_id, status='open', creation_date=datetime.utcnow())
+        db.session.add(defect2b)
+        db.session.commit()
+
+        comment1_defect2b = Comment(defect_id=defect2b.id, user_id=self.other_user_id, content="Other user's first comment", created_at=datetime.utcnow() - timedelta(hours=2))
+        comment2_defect2b = Comment(defect_id=defect2b.id, user_id=self.admin_user_id, content="Admin's reply", created_at=datetime.utcnow() - timedelta(hours=1))
+        db.session.add_all([comment1_defect2b, comment2_defect2b])
+        db.session.commit()
+
+        response = test_client.get(f'/project/{self.project_id}?filter=OpenWithReply')
+        assert response.status_code == 200
+        assert defect2b.description not in response.data.decode()
+        logout(test_client)
+
     def test_filter_open_with_reply_defect_hidden_no_comments(self, test_client):
         # Scenario 3: Defect is 'open', no comments -> HIDDEN
         login(test_client, self.admin_username, 'password')
