@@ -535,7 +535,6 @@ def invite():
         return redirect(url_for('index'))
 
     if request.method == 'POST':
-        # ... (the start of your invite function remains the same) ...
         admin_project_accesses = ProjectAccess.query.filter_by(user_id=current_user.id).all()
         admin_accessible_project_ids = {pa.project_id for pa in admin_project_accesses}
 
@@ -549,36 +548,75 @@ def invite():
         if not submitted_project_ids_str:
             return jsonify({'status': 'error', 'message': 'No projects selected.'}), 400
 
-        # ... (keep all your project validation logic) ...
-        # After you have validated projects and created the user...
-        # ... the logic continues ...
-        valid_project_ids_for_invite = [1, 2] # Example, your code already does this part
-        skipped_project_names = [] # Example
-        # Find the place where you create the temporary user
-        temp_username = f"temp_{os.urandom(8).hex()}"
-        temp_password = os.urandom(16).hex()
-        hashed_password = bcrypt.generate_password_hash(temp_password).decode('utf-8')
-        user = User(username=temp_username, email=recipient_email, password=hashed_password, role=role)
-        db.session.add(user)
-        db.session.flush()
+        if not role:
+            return jsonify({'status': 'error', 'message': 'Role is required.'}), 400
 
-        for project_id_for_invite in valid_project_ids_for_invite:
-            access = ProjectAccess(user_id=user.id, project_id=project_id_for_invite, role=role)
-            db.session.add(access)
+        valid_project_ids_for_invite = []
+        skipped_project_names = []
+
+        for project_id_str in submitted_project_ids_str:
+            try:
+                project_id = int(project_id_str)
+            except ValueError:
+                skipped_project_names.append(f"ID {project_id_str}")
+                continue
+
+            if project_id not in admin_accessible_project_ids:
+                project = db.session.get(Project, project_id)
+                skipped_project_names.append(project.name if project else f"ID {project_id}")
+                continue
+
+            project = db.session.get(Project, project_id)
+            if not project:
+                skipped_project_names.append(f"ID {project_id}")
+                continue
+
+            if project.id not in valid_project_ids_for_invite:
+                valid_project_ids_for_invite.append(project.id)
+
+        if not valid_project_ids_for_invite:
+            return jsonify({'status': 'error', 'message': 'No valid projects selected for invitation.'}), 400
+
+        user = User.query.filter_by(email=recipient_email).first()
+        new_user_created = False
+        if not user:
+            temp_username = f"temp_{os.urandom(8).hex()}"
+            temp_password = os.urandom(16).hex()
+            hashed_password = bcrypt.generate_password_hash(temp_password).decode('utf-8')
+            user = User(
+                username=temp_username,
+                email=recipient_email,
+                password=hashed_password,
+                role=role,
+                status='pending_activation'
+            )
+            db.session.add(user)
+            new_user_created = True
+
+        try:
+            db.session.flush()
+        except Exception as e_db:
+            db.session.rollback()
+            logger.error(f"Error preparing invitation for {recipient_email}: {str(e_db)}")
+            return jsonify({'status': 'error', 'message': 'Could not prepare invitation due to a server error.'}), 500
 
         s = URLSafeTimedSerializer(app.config['SERIALIZER_SECRET_KEY'])
-        token = s.dumps({'user_id': user.id})
+        token_payload = {
+            'user_id': user.id,
+            'project_ids': valid_project_ids_for_invite,
+            'role': role
+        }
+        token = s.dumps(token_payload)
         invite_link = url_for('accept_invite', token=token, _external=True)
         email_status = {}
 
         try:
-            db.session.commit()
-            logger.info(f"Temporary user {user.username} (ID: {user.id}) and access to {len(valid_project_ids_for_invite)} projects committed.")
+            if new_user_created:
+                db.session.commit()
 
             try:
-                # --- DEBUG: Using a with block for more detailed sending info ---
                 with mail.connect() as conn:
-                    current_year = datetime.now().year # Note: .utcnow() is deprecated
+                    current_year = datetime.now().year
                     html_body = render_template('email/invitation_email.html', invite_link=invite_link, current_year=current_year)
 
                     sender_name = app.config.get('MAIL_SENDER_NAME', 'Defect Tracker')
@@ -589,7 +627,7 @@ def invite():
                                   sender=email_sender,
                                   recipients=[recipient_email],
                                   html=html_body)
-                    
+
                     logger.info("Attempting to send email...")
                     conn.send(msg)
                     logger.info("conn.send(msg) completed without error.")
@@ -598,15 +636,17 @@ def invite():
                 logger.info(f"Invitation email sent to {recipient_email} for user ID {user.id}.")
 
             except Exception as e_mail:
-                # --- DEBUG: Enhanced error logging ---
-                logger.error(f"Failed to send invitation email to {recipient_email} for user ID {user.id}. Exception type: {type(e_mail).__name__}", exc_info=True)
+                logger.error(
+                    f"Failed to send invitation email to {recipient_email} for user ID {user.id}. Exception type: {type(e_mail).__name__}",
+                    exc_info=True
+                )
                 email_status = {'sent': False, 'error': str(e_mail)}
 
             response_message = f"Invitation link generated for {len(valid_project_ids_for_invite)} project(s)."
             if skipped_project_names:
                 response_message += f" Some projects/IDs were skipped: {', '.join(skipped_project_names)}."
             if not email_status.get('sent'):
-                 response_message += " Email sending failed."
+                response_message += " Email sending failed."
 
             return jsonify({
                 'status': 'success',
@@ -615,13 +655,18 @@ def invite():
                 'email_info': email_status
             })
 
-        except Exception as e_db:
+        except Exception as e_db_commit:
             db.session.rollback()
-            logger.error(f"Error during invite DB operations (user/access creation): {str(e_db)}")
+            logger.error(f"Error during invite processing for {recipient_email}: {str(e_db_commit)}")
             return jsonify({'status': 'error', 'message': 'Could not process invitation due to a server error.'}), 500
 
     # GET request
-    projects = Project.query.all()
+    admin_project_accesses = ProjectAccess.query.filter_by(user_id=current_user.id).all()
+    admin_project_ids = [pa.project_id for pa in admin_project_accesses]
+    if admin_project_ids:
+        projects = Project.query.filter(Project.id.in_(admin_project_ids)).order_by(Project.name).all()
+    else:
+        projects = []
     return render_template('invite.html', projects=projects)
 
 
@@ -658,9 +703,16 @@ def manage_access():
                 flash('Selected user not found.', 'error')
                 return redirect(url_for('manage_access'))
 
+            # Ensure the admin can only manage users already connected to at least one
+            # of their projects.
+            user_accessible_project_ids = {pa.project_id for pa in user.projects}
+            if not admin_accessible_project_ids.intersection(user_accessible_project_ids):
+                flash('You can only manage users already connected to your projects.', 'error')
+                return redirect(url_for('manage_access'))
+
             successfully_processed_count = 0
             skipped_projects_count = 0
-            
+
             for project_id_str_from_form in project_ids_from_form:
                 try:
                     submitted_project_id = int(project_id_str_from_form)
@@ -712,8 +764,6 @@ def manage_access():
             return redirect(url_for('manage_access'))
 
     # GET request or if POST action is not 'grant_access'
-    all_users = User.query.filter_by(status='active').all() # Renamed to avoid conflict with projects variable name
-    
     # Fetch projects manageable by the current admin
     admin_project_accesses = ProjectAccess.query.filter_by(user_id=current_user.id).all()
     admin_project_ids = [pa.project_id for pa in admin_project_accesses]
@@ -721,8 +771,33 @@ def manage_access():
         manageable_projects = Project.query.filter(Project.id.in_(admin_project_ids)).order_by(Project.name).all()
     else:
         manageable_projects = []
-        
-    return render_template('manage_access.html', users=all_users, projects=manageable_projects)
+
+    accessible_users = []
+    user_access_details = []
+    if admin_project_ids:
+        users_query = (
+            User.query
+            .filter(User.status == 'active')
+            .join(ProjectAccess)
+            .filter(ProjectAccess.project_id.in_(admin_project_ids))
+            .order_by(User.username)
+            .distinct()
+        )
+        for user in users_query.all():
+            filtered_accesses = [
+                access for access in user.projects
+                if access.project_id in admin_project_ids and access.project is not None
+            ]
+            if filtered_accesses:
+                accessible_users.append(user)
+                user_access_details.append({'user': user, 'accesses': filtered_accesses})
+
+    return render_template(
+        'manage_access.html',
+        accessible_users=accessible_users,
+        user_access_details=user_access_details,
+        projects=manageable_projects
+    )
 
 
 @app.route('/revoke_access/<int:project_access_id>', methods=['POST'])
@@ -750,6 +825,28 @@ def revoke_access(project_access_id):
     
     return redirect(url_for('manage_access'))
 
+def _assign_projects_from_invite(user, project_ids, role):
+    """Assign the invited projects to the user, creating or updating ProjectAccess entries."""
+    assigned_count = 0
+    role_to_apply = role or user.role
+
+    for project_id in project_ids:
+        project = db.session.get(Project, project_id)
+        if not project:
+            continue
+
+        project_access = ProjectAccess.query.filter_by(user_id=user.id, project_id=project.id).first()
+        if project_access:
+            if role_to_apply and project_access.role != role_to_apply:
+                project_access.role = role_to_apply
+                assigned_count += 1
+        else:
+            db.session.add(ProjectAccess(user_id=user.id, project_id=project.id, role=role_to_apply))
+            assigned_count += 1
+
+    return assigned_count
+
+
 @app.route('/accept_invite/<token>', methods=['GET', 'POST'])
 def accept_invite(token):
     if current_user.is_authenticated:
@@ -757,10 +854,37 @@ def accept_invite(token):
     try:
         s = URLSafeTimedSerializer(app.config['SERIALIZER_SECRET_KEY'])
         data = s.loads(token, max_age=86400)
-        user = db.session.get(User, data['user_id'])
+        user = db.session.get(User, data.get('user_id'))
         if not user:
             flash('Invalid or expired invitation.', 'error')
             return redirect(url_for('login'))
+
+        invited_project_ids = data.get('project_ids', [])
+        if not isinstance(invited_project_ids, list):
+            invited_project_ids = []
+        invited_project_ids = [pid for pid in invited_project_ids if isinstance(pid, int)]
+        invited_project_ids = list(dict.fromkeys(invited_project_ids))
+
+        if not invited_project_ids:
+            flash('This invitation does not contain any valid projects.', 'error')
+            return redirect(url_for('login'))
+
+        role = data.get('role')
+
+        if user.status == 'active':
+            assigned_count = _assign_projects_from_invite(user, invited_project_ids, role)
+            try:
+                if assigned_count > 0:
+                    db.session.commit()
+                    flash('Invitation accepted! Access has been granted to the selected projects.', 'success')
+                else:
+                    flash('You already have access to the invited projects.', 'info')
+            except Exception as commit_error:
+                db.session.rollback()
+                logger.error(f"Error assigning projects for existing user {user.email}: {str(commit_error)}")
+                flash('There was a problem granting project access. Please contact support.', 'error')
+            return redirect(url_for('login'))
+
         if request.method == 'POST':
             name = request.form['name'].strip()
             company = request.form['company'].strip()
@@ -769,7 +893,6 @@ def accept_invite(token):
 
             if not name or not company:
                 flash('Name and Company are required.', 'error')
-                # Pass email back to template as it's needed for display
                 return redirect(url_for('accept_invite', token=token, email=user.email))
 
             if password != confirm_password:
@@ -781,10 +904,19 @@ def accept_invite(token):
             user.username = user.email
             user.status = 'active'
             user.password = bcrypt.generate_password_hash(password).decode('utf-8')
-            db.session.commit()
-            login_user(user)
-            flash('Invitation accepted! You are now logged in.', 'success')
-            return redirect(url_for('index'))
+
+            try:
+                _assign_projects_from_invite(user, invited_project_ids, role)
+                db.session.commit()
+                login_user(user)
+                flash('Invitation accepted! You are now logged in.', 'success')
+                return redirect(url_for('index'))
+            except Exception as commit_error:
+                db.session.rollback()
+                logger.error(f"Error finalising invitation for {user.email}: {str(commit_error)}")
+                flash('There was a problem finalising your invitation. Please try again.', 'error')
+                return redirect(url_for('accept_invite', token=token, email=user.email))
+
         return render_template('accept_invite.html', token=token, email=user.email)
     except Exception as e:
         flash('Invalid or expired invitation.', 'error')
