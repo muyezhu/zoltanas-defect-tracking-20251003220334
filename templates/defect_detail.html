@@ -531,7 +531,7 @@
     </script>
     {% endif %}
 
-{% if current_user.id == defect.creator_id or current_user.role in ['admin', 'expert', 'Technical supervisor'] %}
+{% if current_user.id == defect.creator_id %}
     {% if not marker %}
     <script src="{{ url_for('static', filename='js/pdf.min.js') }}"></script>
     {% endif %}

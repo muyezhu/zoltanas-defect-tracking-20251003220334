@@ -990,7 +990,7 @@ def defect_detail(defect_id):
 
             elif action == 'edit_defect': # Corresponds to the main "Save Changes" form
                 can_edit = False
-                if current_user.role == 'admin':
+                if current_user.role == 'admin' and defect.creator_id == current_user.id:
                     can_edit = True
                 elif current_user.role == 'expert' and defect.creator_id == current_user.id:
                     can_edit = True
@@ -1853,9 +1853,8 @@ def delete_checklist_attachment(checklist_id, attachment_id):
 def update_defect_description(defect_id):
     defect = Defect.query.get_or_404(defect_id)
     
-    # Permission check: Creator, Admin, or Expert
-    # Ensure current_user is available and has role attribute
-    if not (current_user.id == defect.creator_id or (hasattr(current_user, 'role') and current_user.role in ['admin', 'expert'])):
+    # Permission check: only the creator can update a defect
+    if current_user.id != defect.creator_id:
         return jsonify(success=False, error="Permission denied."), 403
 
     data = request.get_json()
@@ -1887,8 +1886,8 @@ def update_defect_description(defect_id):
 def update_defect_status(defect_id):
     defect = Defect.query.get_or_404(defect_id)
     
-    # Permission check: Creator, Admin, or Expert
-    if not (current_user.id == defect.creator_id or (hasattr(current_user, 'role') and current_user.role in ['admin', 'expert'])):
+    # Permission check: only the creator can update a defect
+    if current_user.id != defect.creator_id:
         return jsonify(success=False, error="Permission denied."), 403
 
     data = request.get_json()
@@ -1926,7 +1925,8 @@ def update_defect_location(defect_id):
     defect = Defect.query.get_or_404(defect_id)
     # project = Project.query.get_or_404(defect.project_id) # Project query not strictly needed if drawing check is done correctly
 
-    if not (current_user.id == defect.creator_id or (hasattr(current_user, 'role') and current_user.role in ['admin', 'expert'])):
+    # Permission check: only the creator can update a defect
+    if current_user.id != defect.creator_id:
         return jsonify(success=False, error="Permission denied."), 403
 
     data = request.get_json()
