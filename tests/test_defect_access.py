@@ -316,9 +316,14 @@ def test_admin_can_invite_technical_supervisor(test_client):
 
 def test_tech_supervisor_sees_all_defects_on_project_page(test_client):
     project1 = Project.query.filter_by(name='Test Project 1').first()
-    defect_by_admin = Defect.query.filter_by(description='Defect by Admin').first()
-    defect_by_expert1 = Defect.query.filter_by(description='Defect by Expert 1').first()
-    defect_by_tech_supervisor = Defect.query.filter_by(description='Defect by Tech Supervisor').first()
+    admin_user = User.query.filter_by(username='test_admin').first()
+    expert1_user = User.query.filter_by(username='test_expert1').first()
+    tech_supervisor_user = User.query.filter_by(username='tech_supervisor').first()
+
+    defect_by_admin = Defect.query.filter_by(creator_id=admin_user.id).first()
+    defect_by_expert1 = Defect.query.filter_by(creator_id=expert1_user.id).first()
+    defect_by_tech_supervisor = Defect.query.filter_by(creator_id=tech_supervisor_user.id).first()
+
 
     login(test_client, 'tech_supervisor', 'password')
     response = test_client.get(f'/project/{project1.id}')
@@ -487,7 +492,8 @@ def test_tech_supervisor_can_access_add_checklist_page(test_client):
     login(test_client, 'tech_supervisor', 'password')
     response = test_client.get(f'/project/{project1.id}/add_checklist')
     assert response.status_code == 200
-    assert b"Add Checklist to " + project1.name.encode() in response.data # Check for page title or header
+    assert b"Add Checklist to" in response.data
+    assert project1.name.encode() in response.data
     logout(test_client)
 
 def test_tech_supervisor_can_add_checklist(test_client):

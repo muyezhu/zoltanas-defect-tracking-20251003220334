@@ -1,17 +1,6 @@
 import pytest
-from app import app as flask_app
 
-@pytest.fixture
-def app():
-    flask_app.config.update({
-        "TESTING": True,
-        "WTF_CSRF_ENABLED": False, # Disable CSRF for testing forms
-    })
-    yield flask_app
-
-@pytest.fixture
-def client(app):
-    return app.test_client()
+# The client fixture is now used from tests/conftest.py, which handles db setup and teardown.
 
 def test_register_page_renders_confirm_password(client):
     """Test that the register page renders with two password fields."""

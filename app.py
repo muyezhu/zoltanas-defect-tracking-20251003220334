@@ -3,6 +3,7 @@ from flask_sqlalchemy import SQLAlchemy
 from flask_login import LoginManager, UserMixin, login_user, logout_user, login_required, current_user
 from flask_wtf.csrf import CSRFProtect, generate_csrf
 from flask_bcrypt import Bcrypt
+from sqlalchemy.orm import aliased
 import click # For Flask CLI
 from threading import Lock
 from itsdangerous import URLSafeTimedSerializer
@@ -15,7 +16,7 @@ import io
 from weasyprint import HTML
 from pdf2image import convert_from_path # Ensure this is present
 import logging
-from sqlalchemy import inspect
+from sqlalchemy import inspect, desc
 import tempfile
 
 logging.basicConfig(level=logging.INFO)
@@ -569,6 +570,25 @@ def project_detail(project_id):
 
     if filter_status == 'Open':
         defects = defects_query.filter_by(status='open').all()
+    elif filter_status == 'Open with reply':
+        last_comment_subquery = db.session.query(
+            Comment.defect_id,
+            db.func.max(Comment.created_at).label('last_comment_time')
+        ).group_by(Comment.defect_id).subquery()
+
+        defects = defects_query.join(
+            last_comment_subquery,
+            Defect.id == last_comment_subquery.c.defect_id
+        ).join(
+            Comment,
+            db.and_(
+                Comment.defect_id == Defect.id,
+                Comment.created_at == last_comment_subquery.c.last_comment_time
+            )
+        ).filter(
+            Defect.status == 'open',
+            Comment.user_id != Defect.creator_id
+        ).all()
     elif filter_status == 'Closed':
         defects = defects_query.filter_by(status='closed').all()
     else:
