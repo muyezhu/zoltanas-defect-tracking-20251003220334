@@ -569,6 +569,18 @@ def project_detail(project_id):
 
     if filter_status == 'Open':
         defects = defects_query.filter_by(status='open').all()
+    elif filter_status == 'OpenWithReply':
+        open_defects = defects_query.filter_by(status='open').all()
+        defects = []
+        for defect in open_defects:
+            if not defect.comments:
+                continue
+            last_comment = max(
+                defect.comments,
+                key=lambda comment: comment.created_at or datetime.min
+            )
+            if last_comment.user_id is not None and last_comment.user_id != defect.creator_id:
+                defects.append(defect)
     elif filter_status == 'Closed':
         defects = defects_query.filter_by(status='closed').all()
     else:
