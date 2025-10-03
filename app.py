@@ -990,11 +990,7 @@ def defect_detail(defect_id):
 
             elif action == 'edit_defect': # Corresponds to the main "Save Changes" form
                 can_edit = False
-                if current_user.role == 'admin':
-                    can_edit = True
-                elif current_user.role == 'expert' and defect.creator_id == current_user.id:
-                    can_edit = True
-                elif current_user.role == 'Technical supervisor' and defect.creator_id == current_user.id:
+                if current_user.role in ['admin', 'expert', 'Technical supervisor'] and defect.creator_id == current_user.id:
                     can_edit = True
 
                 if not can_edit:
