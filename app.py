@@ -559,6 +559,7 @@ def project_detail(project_id):
         flash('You do not have access to this project.', 'error')
         return redirect(url_for('index'))
     filter_status = request.args.get('filter', 'All')
+    checklist_filter_status = request.args.get('checklist_filter', 'All')
     defects_query = Defect.query.filter_by(project_id=project_id)
 
     # Add this condition for expert users, but not for Technical Supervisors
@@ -603,10 +604,11 @@ def project_detail(project_id):
     filtered_checklists = []
     for checklist in checklists:
         items = ChecklistItem.query.filter_by(checklist_id=checklist.id).all()
-        has_open_items = any(not item.is_checked for item in items)
-        if filter_status == 'Open' and not has_open_items:
+        is_complete = all(item.is_checked for item in items)
+
+        if checklist_filter_status == 'Open' and is_complete:
             continue
-        elif filter_status == 'Closed' and has_open_items:
+        if checklist_filter_status == 'Closed' and not is_complete:
             continue
 
         # Calculate completion status
@@ -616,7 +618,7 @@ def project_detail(project_id):
         checklist.completed_items = completed_items
 
         filtered_checklists.append(checklist)
-    return render_template('project_detail.html', project=project, defects=defects, checklists=filtered_checklists, filter_status=filter_status, user_role=access.role)
+    return render_template('project_detail.html', project=project, defects=defects, checklists=filtered_checklists, filter_status=filter_status, checklist_filter_status=checklist_filter_status, user_role=access.role)
 
 @app.route('/project/<int:project_id>/add_drawing', methods=['GET', 'POST'])
 @login_required
