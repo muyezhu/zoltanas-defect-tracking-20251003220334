@@ -478,6 +478,24 @@ def index():
     # Get project IDs where the user has access (either as creator or assigned)
     project_ids = [access.project_id for access in current_user.projects]
     projects = Project.query.filter(Project.id.in_(project_ids)).all()
+    
+    # Calculate statistics for each project
+    for project in projects:
+        # Count open defects
+        project.open_defects_count = sum(1 for defect in project.defects if defect.status == 'open')
+        
+        # Count open defects with replies (comments)
+        project.open_defects_with_reply_count = sum(
+            1 for defect in project.defects 
+            if defect.status == 'open' and len(defect.comments) > 0
+        )
+        
+        # Count open checklists (checklists with at least one unchecked item)
+        project.open_checklists_count = sum(
+            1 for checklist in project.checklists 
+            if any(not item.is_checked for item in checklist.items)
+        )
+    
     return render_template('project_list.html', projects=projects)
 
 @app.errorhandler(413)
