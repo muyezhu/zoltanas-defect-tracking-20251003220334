@@ -1302,14 +1302,33 @@ def view_drawing(project_id, drawing_id):
     if not drawing or drawing.project_id != project_id:
         flash('Drawing not found.', 'error')
         return redirect(url_for('project_detail', project_id=project_id))
-    markers = DefectMarker.query.filter_by(drawing_id=drawing_id).all()
-    # Serialize markers
+    
+    # Filter markers based on user role
+    if access.role in ['admin', 'contractor', 'supervisor']:
+        # Admin, contractor, and supervisor see all open defects
+        markers = DefectMarker.query.join(Defect).filter(
+            DefectMarker.drawing_id == drawing_id,
+            Defect.status == 'open'
+        ).all()
+    else:
+        # Expert users see only their own open defects
+        markers = DefectMarker.query.join(Defect).filter(
+            DefectMarker.drawing_id == drawing_id,
+            Defect.status == 'open',
+            Defect.creator_id == current_user.id
+        ).all()
+    
+    # Serialize markers with additional information
     markers_data = [
         {
             'defect_id': marker.defect_id,
             'x': marker.x,
             'y': marker.y,
-            'description': marker.defect.description
+            'description': marker.defect.description,
+            'is_closed': marker.defect.status != 'open',
+            'author': marker.defect.creator.username if marker.defect.creator else 'Unknown',
+            'creation_date': marker.defect.creation_date.strftime('%Y-%m-%d %H:%M') if marker.defect.creation_date else 'Unknown',
+            'page_num': marker.page_num if hasattr(marker, 'page_num') else 1
         } for marker in markers
     ]
     return render_template('view_drawing.html', drawing=drawing, markers=markers_data, user_role=access.role)

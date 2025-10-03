@@ -34,6 +34,23 @@
             <canvas id="markerCanvas" class="absolute top-0 left-0 cursor-pointer"></canvas> {# cursor-pointer to indicate markers are clickable #}
         </div>
     </div>
+    
+    <!-- Defect Popup Card -->
+    <div id="defectPopup" class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 hidden">
+        <div class="bg-white rounded-lg shadow-2xl p-6 m-4 max-w-md w-full">
+            <div class="flex justify-between items-start mb-4">
+                <h3 class="text-xl font-bold text-gray-800">Defect Details</h3>
+                <button id="closePopup" class="text-gray-500 hover:text-gray-700">
+                    <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path>
+                    </svg>
+                </button>
+            </div>
+            <div id="defectDetails" class="space-y-3">
+                <!-- Defect details will be populated here -->
+            </div>
+        </div>
+    </div>
 </div>
 
 <script src="{{ url_for('static', filename='js/pdf.min.js') }}"></script>
@@ -88,23 +105,70 @@
                     // Ensure marker.page_num is treated as a number, default to 1 if not present
                     const markerPageNum = parseInt(marker.page_num, 10) || 1; 
                     if (markerPageNum === currentPage) {
-                        const markerRadius = Math.max(5, Math.min(vp.width, vp.height) * 0.015);
+                        const markerRadius = Math.max(8, Math.min(vp.width, vp.height) * 0.02);
                         const markerX = marker.x * vp.width;
                         const markerY = marker.y * vp.height;
                         
+                        // Draw outer glow/shadow
+                        ctx.save();
+                        ctx.shadowColor = 'rgba(0, 0, 0, 0.3)';
+                        ctx.shadowBlur = 4;
+                        ctx.shadowOffsetX = 2;
+                        ctx.shadowOffsetY = 2;
+                        
+                        // Draw marker circle with gradient
+                        const gradient = ctx.createRadialGradient(markerX, markerY, 0, markerX, markerY, markerRadius);
+                        if (marker.is_closed) {
+                            gradient.addColorStop(0, 'rgba(134, 239, 172, 0.9)'); // Light green center
+                            gradient.addColorStop(1, 'rgba(74, 222, 128, 0.8)'); // Darker green edge
+                        } else {
+                            gradient.addColorStop(0, 'rgba(252, 165, 165, 0.9)'); // Light red center
+                            gradient.addColorStop(1, 'rgba(239, 68, 68, 0.8)'); // Darker red edge
+                        }
+                        
                         ctx.beginPath();
                         ctx.arc(markerX, markerY, markerRadius, 0, 2 * Math.PI, false);
-                        ctx.fillStyle = marker.is_closed ? 'rgba(74, 222, 128, 0.7)' : 'rgba(255, 0, 0, 0.7)'; // Green for closed, Red for open
+                        ctx.fillStyle = gradient;
                         ctx.fill();
-                        ctx.lineWidth = Math.max(1, markerRadius * 0.2);
-                        ctx.strokeStyle = 'rgba(0, 0, 0, 0.8)';
+                        
+                        // Draw border
+                        ctx.lineWidth = Math.max(2, markerRadius * 0.15);
+                        ctx.strokeStyle = marker.is_closed ? 'rgba(22, 163, 74, 0.9)' : 'rgba(185, 28, 28, 0.9)';
                         ctx.stroke();
                         
-                        // Add text label (Defect ID or short description) - optional
-                        // ctx.fillStyle = 'black';
-                        // ctx.font = `${markerRadius * 1.5}px Arial`;
-                        // ctx.textAlign = 'center';
-                        // ctx.fillText(marker.defect_id, markerX, markerY - markerRadius - 2);
+                        // Draw inner icon
+                        ctx.restore();
+                        ctx.save();
+                        ctx.fillStyle = 'white';
+                        ctx.font = `bold ${markerRadius * 1.2}px Arial`;
+                        ctx.textAlign = 'center';
+                        ctx.textBaseline = 'middle';
+                        ctx.fillText('!', markerX, markerY);
+                        ctx.restore();
+                        
+                        // Add pulsing animation effect for open defects
+                        if (!marker.is_closed) {
+                            ctx.save();
+                            ctx.globalAlpha = 0.3;
+                            ctx.beginPath();
+                            ctx.arc(markerX, markerY, markerRadius * 1.5, 0, 2 * Math.PI, false);
+                            ctx.strokeStyle = 'rgba(239, 68, 68, 0.5)';
+                            ctx.lineWidth = 2;
+                            ctx.stroke();
+                            ctx.restore();
+                        }
+                        
+                        // Add hover effect
+                        if (hoveredMarker && hoveredMarker.defect_id === marker.defect_id) {
+                            ctx.save();
+                            ctx.globalAlpha = 0.6;
+                            ctx.beginPath();
+                            ctx.arc(markerX, markerY, markerRadius * 1.8, 0, 2 * Math.PI, false);
+                            ctx.strokeStyle = marker.is_closed ? 'rgba(74, 222, 128, 0.8)' : 'rgba(239, 68, 68, 0.8)';
+                            ctx.lineWidth = 3;
+                            ctx.stroke();
+                            ctx.restore();
+                        }
                     }
                 });
             });
@@ -166,33 +230,122 @@
             }
         }
 
+        // Popup functionality
+        const defectPopup = document.getElementById('defectPopup');
+        const defectDetails = document.getElementById('defectDetails');
+        const closePopupBtn = document.getElementById('closePopup');
+        
+        function showDefectPopup(marker) {
+            defectDetails.innerHTML = `
+                <div class="space-y-2">
+                    <div class="flex items-center justify-between">
+                        <span class="text-sm font-medium text-gray-600">Status:</span>
+                        <span class="px-2 py-1 text-xs font-semibold rounded-full ${marker.is_closed ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'}">
+                            ${marker.is_closed ? 'Closed' : 'Open'}
+                        </span>
+                    </div>
+                    <div>
+                        <p class="text-sm font-medium text-gray-600 mb-1">Description:</p>
+                        <p class="text-gray-800 bg-gray-50 p-3 rounded-md cursor-pointer hover:bg-gray-100 transition-colors" 
+                           onclick="window.location.href='/defect/${marker.defect_id}'"
+                           title="Click to view full defect details">
+                            ${marker.description || 'No description available'}
+                        </p>
+                        <p class="text-xs text-gray-500 mt-1">Click description to view full details</p>
+                    </div>
+                    <div class="flex items-center justify-between">
+                        <span class="text-sm font-medium text-gray-600">Author:</span>
+                        <span class="text-sm text-gray-800">${marker.author}</span>
+                    </div>
+                    <div class="flex items-center justify-between">
+                        <span class="text-sm font-medium text-gray-600">Created:</span>
+                        <span class="text-sm text-gray-800">${marker.creation_date}</span>
+                    </div>
+                    <div class="pt-3 border-t border-gray-200">
+                        <a href="/defect/${marker.defect_id}" 
+                           class="block w-full text-center bg-primary hover:bg-primary-hover text-white font-semibold py-2 px-4 rounded-md transition-colors">
+                            View Full Details
+                        </a>
+                    </div>
+                </div>
+            `;
+            defectPopup.classList.remove('hidden');
+        }
+        
+        function hideDefectPopup() {
+            defectPopup.classList.add('hidden');
+        }
+        
+        closePopupBtn.addEventListener('click', hideDefectPopup);
+        
+        // Close popup when clicking outside
+        defectPopup.addEventListener('click', (event) => {
+            if (event.target === defectPopup) {
+                hideDefectPopup();
+            }
+        });
+        
+        // Close popup on Escape key
+        document.addEventListener('keydown', (event) => {
+            if (event.key === 'Escape' && !defectPopup.classList.contains('hidden')) {
+                hideDefectPopup();
+            }
+        });
+
+        let hoveredMarker = null;
+        
+        // Helper function to check if mouse is over a marker
+        function getMarkerAtPosition(normalizedX, normalizedY) {
+            const markerHitRadius = 0.025; // Normalized hit radius (2.5% of viewport)
+            for (const marker of markersData) {
+                const markerPageNum = parseInt(marker.page_num, 10) || 1;
+                if (markerPageNum === currentPage) {
+                    const dx = marker.x - normalizedX;
+                    const dy = marker.y - normalizedY;
+                    if (Math.sqrt(dx * dx + dy * dy) < markerHitRadius) {
+                        return marker;
+                    }
+                }
+            }
+            return null;
+        }
+        
+        // Add hover effect
+        markerCanvas.addEventListener('mousemove', (event) => {
+            if (!pdfDoc) return;
+            const rect = markerCanvas.getBoundingClientRect();
+            const x = (event.clientX - rect.left) / currentScale;
+            const y = (event.clientY - rect.top) / currentScale;
+
+            const viewport = pdfDoc.getPage(currentPage).then(page => page.getViewport({ scale: 1.0 }));
+            viewport.then(vp => {
+                const normalizedX = x / vp.width;
+                const normalizedY = y / vp.height;
+                const marker = getMarkerAtPosition(normalizedX, normalizedY);
+                
+                if (marker !== hoveredMarker) {
+                    hoveredMarker = marker;
+                    markerCanvas.style.cursor = marker ? 'pointer' : 'default';
+                    // Optionally redraw markers with hover state
+                    drawMarkersForCurrentPage();
+                }
+            });
+        });
+
         markerCanvas.addEventListener('click', (event) => {
             if (!pdfDoc) return;
             const rect = markerCanvas.getBoundingClientRect();
-            const x = (event.clientX - rect.left) / currentScale; // Scale click back to PDF original scale for comparison
+            const x = (event.clientX - rect.left) / currentScale;
             const y = (event.clientY - rect.top) / currentScale;
 
-            const viewport = pdfDoc.getPage(currentPage).then(page => page.getViewport({ scale: 1.0 })); // Get unscaled viewport
+            const viewport = pdfDoc.getPage(currentPage).then(page => page.getViewport({ scale: 1.0 }));
             viewport.then(vp => {
-                const clickedPdfX = x / vp.width; // Normalized click coordinates
-                const clickedPdfY = y / vp.height;
-
-                let clickedMarker = null;
-                const markerHitRadius = 0.02; // Normalized hit radius (2% of viewport)
-
-                markersData.forEach(marker => {
-                    const markerPageNum = parseInt(marker.page_num, 10) || 1;
-                    if (markerPageNum === currentPage) {
-                        const dx = marker.x - clickedPdfX;
-                        const dy = marker.y - clickedPdfY;
-                        if (Math.sqrt(dx * dx + dy * dy) < markerHitRadius) {
-                            clickedMarker = marker;
-                        }
-                    }
-                });
+                const normalizedX = x / vp.width;
+                const normalizedY = y / vp.height;
+                const clickedMarker = getMarkerAtPosition(normalizedX, normalizedY);
 
                 if (clickedMarker) {
-                    window.location.href = `/defect/${clickedMarker.defect_id}`;
+                    showDefectPopup(clickedMarker);
                 }
             });
         });
