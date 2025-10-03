@@ -125,8 +125,8 @@
                 <tbody class="bg-white divide-y divide-gray-200">
                     {% if users %}
                         {% for user in users %}
-                            {% if user.projects %}
-                                {% for project_access in user.projects %}
+                            {% for project_access in user.projects %}
+                                {% if project_access.project_id in admin_project_ids %}
                                     <tr>
                                         <td class="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">{{ user.username }}</td>
                                         <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{{ user.name }}</td>
@@ -140,15 +140,8 @@
                                             </form>
                                         </td>
                                     </tr>
-                                {% endfor %}
-                            {% else %}
-                                <tr>
-                                    <td class="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">{{ user.username }}</td>
-                                    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{{ user.name }}</td>
-                                    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{{ user.company }}</td>
-                                    <td colspan="3" class="px-6 py-4 whitespace-nowrap text-sm text-gray-500 text-center">No projects assigned</td>
-                                </tr>
-                            {% endif %}
+                                {% endif %}
+                            {% endfor %}
                         {% endfor %}
                     {% else %}
                         <tr>
@@ -166,62 +159,58 @@ document.addEventListener('DOMContentLoaded', function() {
     const inviteForm = document.getElementById('inviteNewUserForm');
     const inviteLinkContainer = document.getElementById('inviteLinkContainer');
     const inviteLinkInput = document.getElementById('inviteLink');
+    const inviteStatusMessage = document.getElementById('inviteStatusMessage');
+    const copyBtn = inviteLinkContainer.querySelector('button');
 
     if (inviteForm) {
         inviteForm.addEventListener('submit', function(event) {
-            event.preventDefault(); // Stop default form submission
+            event.preventDefault();
             const formData = new FormData(inviteForm);
             const plainFormData = Object.fromEntries(formData.entries());
-            // The backend /invite expects project_id not project_ids
-            // If multiple selection is truly needed for invites, the backend /invite route must be updated.
-            // For now, let's assume the select for invite_project_ids is NOT multiple.
-            // If it were multiple, plainFormData.project_ids would be the first selected, not all.
-            // To send all, it would need to be formData.getAll('project_ids') and backend adjusted.
 
             fetch("{{ url_for('invite') }}", {
                 method: 'POST',
-                headers: {
-                    'X-CSRFToken': plainFormData.csrf_token // Ensure CSRF token is sent if your Flask-WTF setup needs it in headers for AJAX
-                },
-                body: formData // Send formData directly to handle multi-select correctly if it were enabled
+                headers: { 'X-CSRFToken': plainFormData.csrf_token },
+                body: formData
             })
             .then(response => response.json())
             .then(data => {
-                const inviteStatusMessage = document.getElementById('inviteStatusMessage');
+                inviteLinkContainer.style.display = 'block';
+                inviteLinkInput.style.display = 'none';
+                copyBtn.style.display = 'none';
 
-                if (data.status === 'success' && data.invite_link) {
-                    inviteLinkContainer.style.display = 'block'; // Show the container
-
-                    if (data.email_info && data.email_info.sent) {
-                        inviteStatusMessage.textContent = 'Invitation email sent successfully to ' + plainFormData.email + '. ' + (data.message || ''); // plainFormData.email should be available from the form data capture
-                        inviteStatusMessage.className = 'text-sm mb-2 text-green-700';
-                        inviteLinkInput.style.display = 'none'; // Hide the link input
-                        // Optionally hide the copy button too, or change its text/disable it
-                        const copyBtn = inviteLinkContainer.querySelector('button');
-                        if(copyBtn) copyBtn.style.display = 'none';
-
-                    } else {
-                        inviteStatusMessage.textContent = 'Invitation link generated. ' + (data.message || '') + (data.email_info && data.email_info.error ? ' Email sending failed: ' + data.email_info.error + ' Please copy the link manually.' : ' Please copy the link manually.');
-                        inviteStatusMessage.className = 'text-sm mb-2 text-red-700';
-                        inviteLinkInput.value = data.invite_link;
-                        inviteLinkInput.style.display = 'block'; // Ensure link input is visible
-                        const copyBtn = inviteLinkContainer.querySelector('button');
-                        if(copyBtn) copyBtn.style.display = 'inline-block'; // Ensure copy button is visible
+                inviteStatusMessage.textContent = data.message || 'An unexpected error occurred.';
+                
+                if (data.status === 'success') {
+                    inviteStatusMessage.className = 'text-sm mb-2 text-green-700';
+                    if (data.invite_link) { // New user invitation
+                        if (data.email_info && !data.email_info.sent) {
+                            // Email failed, show link
+                            inviteLinkInput.value = data.invite_link;
+                            inviteLinkInput.style.display = 'block';
+                            copyBtn.style.display = 'inline-block';
+                            inviteStatusMessage.textContent += ' Email sending failed. Please copy the link manually.';
+                            inviteStatusMessage.className = 'text-sm mb-2 text-yellow-700'; // Warning color
+                        } else {
+                            // Email sent successfully
+                            inviteStatusMessage.textContent = 'Invitation email sent successfully to ' + plainFormData.email + '. ' + data.message;
+                        }
+                    } else { // Existing user was granted access
+                        // The message from the backend is sufficient
                     }
-                    // inviteForm.reset(); // Optionally reset form
-                } else {
-                    // Handle cases where data.status is not 'success' (e.g., validation errors from backend)
-                    inviteLinkContainer.style.display = 'block'; // Show container to display the error
-                    inviteStatusMessage.textContent = 'Error: ' + (data.message || 'Unknown error generating invitation.');
+                    // Optionally refresh the page to show updated access table
+                    setTimeout(() => { window.location.reload(); }, 3000);
+                } else if (data.status === 'info') {
+                    inviteStatusMessage.className = 'text-sm mb-2 text-blue-700';
+                } else { // Error
                     inviteStatusMessage.className = 'text-sm mb-2 text-red-700';
-                    inviteLinkInput.style.display = 'none';
-                    const copyBtn = inviteLinkContainer.querySelector('button');
-                    if(copyBtn) copyBtn.style.display = 'none';
                 }
             })
             .catch(error => {
                 console.error('Error:', error);
-                alert('An error occurred while generating the invitation link.');
+                inviteLinkContainer.style.display = 'block';
+                inviteStatusMessage.textContent = 'A network or server error occurred.';
+                inviteStatusMessage.className = 'text-sm mb-2 text-red-700';
             });
         });
     }
@@ -230,13 +219,13 @@ document.addEventListener('DOMContentLoaded', function() {
 function copyInviteLink() {
     const inviteLinkInput = document.getElementById('inviteLink');
     inviteLinkInput.select();
-    inviteLinkInput.setSelectionRange(0, 99999); // For mobile devices
+    inviteLinkInput.setSelectionRange(0, 99999);
     try {
         document.execCommand('copy');
         alert('Invitation link copied to clipboard!');
     } catch (err) {
-        alert('Failed to copy the link. Please copy it manually.');
-        console.error('Failed to copy text: ', err);
+        alert('Failed to copy link.');
+        console.error('Copy failed: ', err);
     }
 }
 </script>
