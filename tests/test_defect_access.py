@@ -704,16 +704,16 @@ class TestDefectOpenWithReplyFilter:
         assert defect1.description in response.data.decode()
         logout(test_client)
 
-    def test_filter_open_with_reply_defect_hidden_last_comment_by_creator(self, test_client):
-        # Scenario 2: Defect is 'open', last comment by creator -> HIDDEN
+    def test_filter_open_with_reply_defect_hidden_last_comment_by_current_user(self, test_client):
+        # Scenario 2: Defect is 'open', last comment by current user (admin) -> HIDDEN
         login(test_client, self.admin_username, 'password')
 
-        defect2 = Defect(description="S2 Open Defect Last Reply by Creator", project_id=self.project_id, creator_id=self.creator_user_id, status='open', creation_date=datetime.utcnow())
+        defect2 = Defect(description="S2 Open Defect Last Reply by Current User", project_id=self.project_id, creator_id=self.creator_user_id, status='open', creation_date=datetime.utcnow())
         db.session.add(defect2)
         db.session.commit()
 
         comment1_defect2 = Comment(defect_id=defect2.id, user_id=self.other_user_id, content="Other user's first comment", created_at=datetime.utcnow() - timedelta(hours=2))
-        comment2_defect2 = Comment(defect_id=defect2.id, user_id=self.creator_user_id, content="Creator's reply", created_at=datetime.utcnow() - timedelta(hours=1))
+        comment2_defect2 = Comment(defect_id=defect2.id, user_id=self.admin_user_id, content="Admin's reply", created_at=datetime.utcnow() - timedelta(hours=1))
         db.session.add_all([comment1_defect2, comment2_defect2])
         db.session.commit()
 
@@ -774,21 +774,58 @@ class TestDefectOpenWithReplyFilter:
         assert defect5.description in response.data.decode()
         logout(test_client)
 
-    def test_filter_open_with_reply_defect_hidden_only_comment_by_creator(self, test_client):
-        # Additional Scenario: Open defect, only one comment, and it's by the creator -> HIDDEN
+    def test_filter_open_with_reply_defect_hidden_only_comment_by_current_user(self, test_client):
+        # Additional Scenario: Open defect, only one comment, and it's by the current user -> HIDDEN
         login(test_client, self.admin_username, 'password')
 
-        defect6 = Defect(description="S6 Open Defect Only Comment by Creator", project_id=self.project_id, creator_id=self.creator_user_id, status='open', creation_date=datetime.utcnow())
+        defect6 = Defect(description="S6 Open Defect Only Comment by Current User", project_id=self.project_id, creator_id=self.creator_user_id, status='open', creation_date=datetime.utcnow())
         db.session.add(defect6)
         db.session.commit()
 
-        comment1_defect6 = Comment(defect_id=defect6.id, user_id=self.creator_user_id, content="Creator's only comment", created_at=datetime.utcnow() - timedelta(hours=1))
+        comment1_defect6 = Comment(defect_id=defect6.id, user_id=self.admin_user_id, content="Admin's only comment", created_at=datetime.utcnow() - timedelta(hours=1))
         db.session.add(comment1_defect6)
         db.session.commit()
 
         response = test_client.get(f'/project/{self.project_id}?filter=OpenWithReply')
         assert response.status_code == 200
         assert defect6.description not in response.data.decode()
+        logout(test_client)
+
+    def test_filter_open_with_reply_tech_supervisor_own_defect_with_own_reply(self, test_client):
+        # Test scenario: Technical supervisor creates defect and adds last comment -> HIDDEN
+        # Create a technical supervisor user for this test
+        with app.app_context():
+            tech_supervisor = User.query.filter_by(username='test_tech_supervisor').first()
+            if not tech_supervisor:
+                tech_supervisor = User(username='test_tech_supervisor', password=bcrypt.generate_password_hash('password').decode('utf-8'), role='Technical supervisor')
+                db.session.add(tech_supervisor)
+                db.session.commit()
+            
+            # Grant access to project
+            access = ProjectAccess.query.filter_by(user_id=tech_supervisor.id, project_id=self.project_id).first()
+            if not access:
+                access = ProjectAccess(user_id=tech_supervisor.id, project_id=self.project_id, role='Technical supervisor')
+                db.session.add(access)
+                db.session.commit()
+            
+            tech_supervisor_id = tech_supervisor.id
+
+        login(test_client, 'test_tech_supervisor', 'password')
+
+        defect7 = Defect(description="S7 Tech Supervisor Own Defect Own Reply", project_id=self.project_id, creator_id=tech_supervisor_id, status='open', creation_date=datetime.utcnow())
+        db.session.add(defect7)
+        db.session.commit()
+
+        # Someone else comments first
+        comment1_defect7 = Comment(defect_id=defect7.id, user_id=self.other_user_id, content="Other user's comment", created_at=datetime.utcnow() - timedelta(hours=2))
+        # Technical supervisor (creator) adds last comment
+        comment2_defect7 = Comment(defect_id=defect7.id, user_id=tech_supervisor_id, content="Tech supervisor's reply", created_at=datetime.utcnow() - timedelta(hours=1))
+        db.session.add_all([comment1_defect7, comment2_defect7])
+        db.session.commit()
+
+        response = test_client.get(f'/project/{self.project_id}?filter=OpenWithReply')
+        assert response.status_code == 200
+        assert defect7.description not in response.data.decode()
         logout(test_client)
 
 def test_tech_supervisor_can_access_template_pages(test_client):

@@ -574,7 +574,8 @@ def project_detail(project_id):
         defects_with_reply_from_other = []
         for defect in open_defects:
             last_comment = Comment.query.filter_by(defect_id=defect.id).order_by(Comment.created_at.desc()).first()
-            if last_comment and last_comment.user_id != defect.creator_id:
+            # Show defect only if there's a last comment AND it's not from the current user
+            if last_comment and last_comment.user_id != current_user.id:
                 defects_with_reply_from_other.append(defect)
         defects = defects_with_reply_from_other
     elif filter_status == 'Closed':
