@@ -2,6 +2,54 @@
 {% block title %}View Drawing: {{ drawing.name }}{% endblock %}
 
 {% block content %}
+<style>
+    #markerPopup {
+        position: absolute;
+        transform: translate(-50%, -110%);
+        background-color: white;
+        border: 1px solid #ccc;
+        border-radius: 8px;
+        padding: 12px;
+        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+        z-index: 100;
+        min-width: 250px;
+        max-width: 300px;
+        visibility: hidden;
+        opacity: 0;
+        transition: opacity 0.2s, visibility 0.2s;
+    }
+    #markerPopup.visible {
+        visibility: visible;
+        opacity: 1;
+    }
+    #markerPopup h3 {
+        font-size: 1rem;
+        font-weight: 600;
+        margin-top: 0;
+        margin-bottom: 8px;
+        color: #333;
+        border-bottom: 1px solid #eee;
+        padding-bottom: 6px;
+    }
+    #markerPopup p {
+        font-size: 0.875rem;
+        margin-bottom: 4px;
+        color: #555;
+    }
+    #markerPopup a {
+        color: #007bff;
+        text-decoration: none;
+        font-weight: 500;
+    }
+    #markerPopup a:hover {
+        text-decoration: underline;
+    }
+    #markerPopup .popup-meta {
+        font-size: 0.75rem;
+        color: #777;
+    }
+</style>
+
 <div class="container mx-auto py-8 px-4 sm:px-6 lg:px-8">
     <div class="flex flex-col sm:flex-row justify-between items-center mb-6 pb-4 border-b border-gray-300">
         <h1 class="text-3xl font-bold text-gray-800">
@@ -31,7 +79,14 @@
                 <span>Loading PDF...</span>
             </div>
             <canvas id="pdfCanvas" class="absolute top-0 left-0 hidden"></canvas>
-            <canvas id="markerCanvas" class="absolute top-0 left-0 cursor-pointer"></canvas> {# cursor-pointer to indicate markers are clickable #}
+            <canvas id="markerCanvas" class="absolute top-0 left-0 cursor-pointer"></canvas>
+            <!-- Popup Card Structure -->
+            <div id="markerPopup">
+                <h3 id="popupDescription"></h3>
+                <p class="popup-meta">
+                    Created by <strong id="popupCreator"></strong> on <span id="popupDate"></span>
+                </p>
+            </div>
         </div>
     </div>
 </div>
@@ -46,13 +101,19 @@
         const pdfCanvas = document.getElementById('pdfCanvas');
         const markerCanvas = document.getElementById('markerCanvas');
         const ctx = markerCanvas.getContext('2d');
+        
+        // Popup elements
+        const markerPopup = document.getElementById('markerPopup');
+        const popupDescription = document.getElementById('popupDescription');
+        const popupCreator = document.getElementById('popupCreator');
+        const popupDate = document.getElementById('popupDate');
 
         const currentPageNumEl = document.getElementById('currentPageNum');
         const totalPagesNumEl = document.getElementById('totalPagesNum');
         const prevPageButton = document.getElementById('prevPage');
         const nextPageButton = document.getElementById('nextPage');
         
-        if (!pdfContainer || !pdfStatusEl || !pdfCanvas || !markerCanvas || !currentPageNumEl || !totalPagesNumEl || !prevPageButton || !nextPageButton) {
+        if (!pdfContainer || !pdfStatusEl || !pdfCanvas || !markerCanvas || !currentPageNumEl || !totalPagesNumEl || !prevPageButton || !nextPageButton || !markerPopup) {
             console.error("One or more required page elements for PDF functionality are missing.");
             if(pdfStatusEl) updateStatus("Error: Page elements missing for PDF viewer.", false);
             return;
@@ -79,32 +140,40 @@
             pdfCanvas.classList.toggle('hidden', !!message && isLoading);
         }
 
+        function drawPin(x, y, size, color) {
+            ctx.save();
+            ctx.translate(x, y);
+            
+            // Main pin body (teardrop shape)
+            ctx.beginPath();
+            ctx.moveTo(0, 0); // Tip of the pin
+            ctx.bezierCurveTo(-size * 0.6, -size * 1.5, -size, -size * 2.5, 0, -size * 3);
+            ctx.bezierCurveTo(size, -size * 2.5, size * 0.6, -size * 1.5, 0, 0);
+            ctx.fillStyle = color;
+            ctx.fill();
+            
+            // Inner circle
+            ctx.beginPath();
+            ctx.arc(0, -size * 2.1, size * 0.6, 0, 2 * Math.PI);
+            ctx.fillStyle = 'white';
+            ctx.fill();
+            
+            ctx.restore();
+        }
+
         function drawMarkersForCurrentPage() {
             ctx.clearRect(0, 0, markerCanvas.width, markerCanvas.height);
-            const viewport = pdfDoc.getPage(currentPage).then(page => page.getViewport({ scale: currentScale }));
-            
-            viewport.then(vp => {
+            pdfDoc.getPage(currentPage).then(page => {
+                const viewport = page.getViewport({ scale: currentScale });
                 markersData.forEach(marker => {
-                    // Ensure marker.page_num is treated as a number, default to 1 if not present
-                    const markerPageNum = parseInt(marker.page_num, 10) || 1; 
+                    const markerPageNum = parseInt(marker.page_num, 10) || 1;
                     if (markerPageNum === currentPage) {
-                        const markerRadius = Math.max(5, Math.min(vp.width, vp.height) * 0.015);
-                        const markerX = marker.x * vp.width;
-                        const markerY = marker.y * vp.height;
+                        const markerX = marker.x * viewport.width;
+                        const markerY = marker.y * viewport.height;
+                        const pinSize = Math.max(6, Math.min(viewport.width, viewport.height) * 0.012);
+                        const pinColor = marker.is_closed ? 'rgba(34, 197, 94, 0.85)' : 'rgba(239, 68, 68, 0.85)';
                         
-                        ctx.beginPath();
-                        ctx.arc(markerX, markerY, markerRadius, 0, 2 * Math.PI, false);
-                        ctx.fillStyle = marker.is_closed ? 'rgba(74, 222, 128, 0.7)' : 'rgba(255, 0, 0, 0.7)'; // Green for closed, Red for open
-                        ctx.fill();
-                        ctx.lineWidth = Math.max(1, markerRadius * 0.2);
-                        ctx.strokeStyle = 'rgba(0, 0, 0, 0.8)';
-                        ctx.stroke();
-                        
-                        // Add text label (Defect ID or short description) - optional
-                        // ctx.fillStyle = 'black';
-                        // ctx.font = `${markerRadius * 1.5}px Arial`;
-                        // ctx.textAlign = 'center';
-                        // ctx.fillText(marker.defect_id, markerX, markerY - markerRadius - 2);
+                        drawPin(markerX, markerY, pinSize, pinColor);
                     }
                 });
             });
@@ -112,6 +181,7 @@
 
         function renderPage(pageNumber) {
             if (!pdfDoc) return;
+            hidePopup();
             updateStatus('Rendering page...', true);
             pdfDoc.getPage(pageNumber).then(page => {
                 currentPage = pageNumber;
@@ -162,39 +232,64 @@
         
         function handleResize() {
             if (pdfDoc) {
+                hidePopup();
                 renderPage(currentPage); // Re-render current page with new scale
             }
+        }
+
+        function showPopup(marker, event) {
+            const rect = markerCanvas.getBoundingClientRect();
+            popupDescription.innerHTML = `<a href="/defect/${marker.defect_id}">${marker.description}</a>`;
+            popupCreator.textContent = marker.creator_name;
+            popupDate.textContent = marker.creation_date;
+            
+            // Position popup near the marker
+            markerPopup.style.left = `${event.clientX - rect.left}px`;
+            markerPopup.style.top = `${event.clientY - rect.top}px`;
+            
+            markerPopup.classList.add('visible');
+        }
+
+        function hidePopup() {
+            markerPopup.classList.remove('visible');
         }
 
         markerCanvas.addEventListener('click', (event) => {
             if (!pdfDoc) return;
             const rect = markerCanvas.getBoundingClientRect();
-            const x = (event.clientX - rect.left) / currentScale; // Scale click back to PDF original scale for comparison
-            const y = (event.clientY - rect.top) / currentScale;
+            const canvasX = event.clientX - rect.left;
+            const canvasY = event.clientY - rect.top;
 
-            const viewport = pdfDoc.getPage(currentPage).then(page => page.getViewport({ scale: 1.0 })); // Get unscaled viewport
-            viewport.then(vp => {
-                const clickedPdfX = x / vp.width; // Normalized click coordinates
-                const clickedPdfY = y / vp.height;
+            const normalizedX = canvasX / markerCanvas.width;
+            const normalizedY = canvasY / markerCanvas.height;
 
-                let clickedMarker = null;
-                const markerHitRadius = 0.02; // Normalized hit radius (2% of viewport)
+            let clickedMarker = null;
+            const markerHitRadius = 0.025; // Normalized hit radius (2.5% of viewport)
 
-                markersData.forEach(marker => {
-                    const markerPageNum = parseInt(marker.page_num, 10) || 1;
-                    if (markerPageNum === currentPage) {
-                        const dx = marker.x - clickedPdfX;
-                        const dy = marker.y - clickedPdfY;
-                        if (Math.sqrt(dx * dx + dy * dy) < markerHitRadius) {
-                            clickedMarker = marker;
-                        }
-                    }
-                });
+            // Find the topmost marker if they overlap
+            const markersOnPage = markersData.filter(m => (parseInt(m.page_num, 10) || 1) === currentPage).reverse();
 
-                if (clickedMarker) {
-                    window.location.href = `/defect/${clickedMarker.defect_id}`;
+            for (const marker of markersOnPage) {
+                const dx = marker.x - normalizedX;
+                const dy = marker.y - normalizedY;
+                if (Math.sqrt(dx * dx + dy * dy) < markerHitRadius) {
+                    clickedMarker = marker;
+                    break; 
                 }
-            });
+            }
+
+            if (clickedMarker) {
+                showPopup(clickedMarker, event);
+            } else {
+                hidePopup();
+            }
+        });
+        
+        // Hide popup if clicking outside the canvas/popup area
+        document.addEventListener('click', function(event) {
+            if (!pdfContainer.contains(event.target) && !markerPopup.contains(event.target)) {
+                hidePopup();
+            }
         });
 
         prevPageButton.addEventListener('click', () => {
