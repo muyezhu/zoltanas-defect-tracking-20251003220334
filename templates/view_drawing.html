@@ -20,7 +20,7 @@
                 <span class="text-sm text-gray-700">Page <span id="currentPageNum">1</span> of <span id="totalPagesNum">1</span></span>
                 <button id="nextPage" class="bg-gray-200 hover:bg-gray-300 text-gray-700 font-semibold py-2 px-3 rounded-md text-xs shadow-sm disabled:opacity-50 disabled:cursor-not-allowed">Next</button>
             </div>
-             <div class="text-sm text-gray-600">Click on a marker to view defect details.</div>
+             <div class="text-sm text-gray-600">Click a marker to preview the related open defect.</div>
         </div>
         <div id="pdfContainer" class="border border-gray-300 w-full h-[400px] sm:h-[500px] md:h-[600px] lg:h-[750px] relative bg-gray-200 flex items-center justify-center rounded-md overflow-hidden">
             <div id="pdfStatus" class="text-gray-700 p-4 text-center flex flex-col items-center justify-center">
@@ -32,6 +32,15 @@
             </div>
             <canvas id="pdfCanvas" class="absolute top-0 left-0 hidden"></canvas>
             <canvas id="markerCanvas" class="absolute top-0 left-0 cursor-pointer"></canvas> {# cursor-pointer to indicate markers are clickable #}
+            <div id="markerPopup" class="hidden absolute z-20 pointer-events-auto transition-opacity duration-150 ease-out">
+                <div class="relative bg-white border border-gray-200 shadow-2xl rounded-xl w-64 p-4">
+                    <div data-marker-arrow="true" class="absolute left-1/2 -bottom-2 h-4 w-4 bg-white border-l border-t border-gray-200 rotate-45 transform -translate-x-1/2"></div>
+                    <div class="text-[10px] uppercase tracking-wide text-gray-500 font-semibold mb-1">Open defect</div>
+                    <a id="markerPopupLink" href="#" class="block text-sm font-semibold text-primary hover:text-primary-hover transition-colors"></a>
+                    <div class="mt-2 text-xs text-gray-600" id="markerPopupAuthor"></div>
+                    <div class="mt-1 text-xs text-gray-500" id="markerPopupDate"></div>
+                </div>
+            </div>
         </div>
     </div>
 </div>
@@ -51,7 +60,11 @@
         const totalPagesNumEl = document.getElementById('totalPagesNum');
         const prevPageButton = document.getElementById('prevPage');
         const nextPageButton = document.getElementById('nextPage');
-        
+        const markerPopup = document.getElementById('markerPopup');
+        const markerPopupLink = document.getElementById('markerPopupLink');
+        const markerPopupAuthor = document.getElementById('markerPopupAuthor');
+        const markerPopupDate = document.getElementById('markerPopupDate');
+
         if (!pdfContainer || !pdfStatusEl || !pdfCanvas || !markerCanvas || !currentPageNumEl || !totalPagesNumEl || !prevPageButton || !nextPageButton) {
             console.error("One or more required page elements for PDF functionality are missing.");
             if(pdfStatusEl) updateStatus("Error: Page elements missing for PDF viewer.", false);
@@ -61,6 +74,7 @@
         let pdfDoc = null;
         let currentPage = 1;
         let currentScale = 1;
+        let lastViewport = null;
         const markersData = {{ markers | tojson }};
 
         function updateStatus(message, isLoading = false) {
@@ -79,34 +93,72 @@
             pdfCanvas.classList.toggle('hidden', !!message && isLoading);
         }
 
-        function drawMarkersForCurrentPage() {
+        function hideMarkerPopup() {
+            if (markerPopup) {
+                markerPopup.classList.add('hidden');
+                markerPopup.style.opacity = '0';
+            }
+        }
+
+        function drawMarkersForCurrentPage(viewport) {
+            if (!viewport) {
+                ctx.clearRect(0, 0, markerCanvas.width, markerCanvas.height);
+                return;
+            }
+
             ctx.clearRect(0, 0, markerCanvas.width, markerCanvas.height);
-            const viewport = pdfDoc.getPage(currentPage).then(page => page.getViewport({ scale: currentScale }));
-            
-            viewport.then(vp => {
-                markersData.forEach(marker => {
-                    // Ensure marker.page_num is treated as a number, default to 1 if not present
-                    const markerPageNum = parseInt(marker.page_num, 10) || 1; 
-                    if (markerPageNum === currentPage) {
-                        const markerRadius = Math.max(5, Math.min(vp.width, vp.height) * 0.015);
-                        const markerX = marker.x * vp.width;
-                        const markerY = marker.y * vp.height;
-                        
-                        ctx.beginPath();
-                        ctx.arc(markerX, markerY, markerRadius, 0, 2 * Math.PI, false);
-                        ctx.fillStyle = marker.is_closed ? 'rgba(74, 222, 128, 0.7)' : 'rgba(255, 0, 0, 0.7)'; // Green for closed, Red for open
-                        ctx.fill();
-                        ctx.lineWidth = Math.max(1, markerRadius * 0.2);
-                        ctx.strokeStyle = 'rgba(0, 0, 0, 0.8)';
-                        ctx.stroke();
-                        
-                        // Add text label (Defect ID or short description) - optional
-                        // ctx.fillStyle = 'black';
-                        // ctx.font = `${markerRadius * 1.5}px Arial`;
-                        // ctx.textAlign = 'center';
-                        // ctx.fillText(marker.defect_id, markerX, markerY - markerRadius - 2);
-                    }
-                });
+            const baseSize = Math.min(viewport.width, viewport.height);
+
+            markersData.forEach(marker => {
+                const markerPageNum = parseInt(marker.page_num, 10) || 1;
+                if (markerPageNum !== currentPage) {
+                    return;
+                }
+
+                const markerX = marker.x * viewport.width;
+                const markerY = marker.y * viewport.height;
+                const markerRadius = Math.max(8, baseSize * 0.02);
+                const isOpen = (marker.status || '').toLowerCase() === 'open';
+
+                ctx.save();
+                ctx.shadowColor = 'rgba(15, 23, 42, 0.35)';
+                ctx.shadowBlur = markerRadius * 0.6;
+                ctx.shadowOffsetX = 0;
+                ctx.shadowOffsetY = markerRadius * 0.25;
+
+                const gradient = ctx.createRadialGradient(
+                    markerX - markerRadius * 0.3,
+                    markerY - markerRadius * 0.3,
+                    markerRadius * 0.2,
+                    markerX,
+                    markerY,
+                    markerRadius
+                );
+
+                if (isOpen) {
+                    gradient.addColorStop(0, 'rgba(255, 255, 255, 0.95)');
+                    gradient.addColorStop(0.4, 'rgba(248, 113, 113, 0.95)');
+                    gradient.addColorStop(1, 'rgba(185, 28, 28, 0.9)');
+                } else {
+                    gradient.addColorStop(0, 'rgba(240, 253, 244, 0.95)');
+                    gradient.addColorStop(0.4, 'rgba(74, 222, 128, 0.95)');
+                    gradient.addColorStop(1, 'rgba(34, 197, 94, 0.9)');
+                }
+
+                ctx.beginPath();
+                ctx.fillStyle = gradient;
+                ctx.arc(markerX, markerY, markerRadius, 0, 2 * Math.PI, false);
+                ctx.fill();
+
+                ctx.lineWidth = Math.max(2, markerRadius * 0.2);
+                ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+                ctx.stroke();
+
+                ctx.beginPath();
+                ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
+                ctx.arc(markerX, markerY, markerRadius * 0.35, 0, 2 * Math.PI, false);
+                ctx.fill();
+                ctx.restore();
             });
         }
 
@@ -128,14 +180,20 @@
                 pdfContainer.style.height = `${viewport.height}px`;
                 pdfCanvas.width = viewport.width;
                 pdfCanvas.height = viewport.height;
+                pdfCanvas.style.width = `${viewport.width}px`;
+                pdfCanvas.style.height = `${viewport.height}px`;
                 markerCanvas.width = viewport.width;
                 markerCanvas.height = viewport.height;
-                
+                markerCanvas.style.width = `${viewport.width}px`;
+                markerCanvas.style.height = `${viewport.height}px`;
+
                 const renderContext = { canvasContext: pdfCanvas.getContext('2d'), viewport: viewport };
                 page.render(renderContext).promise.then(() => {
                     updateStatus('');
                     pdfCanvas.classList.remove('hidden');
-                    drawMarkersForCurrentPage();
+                    lastViewport = viewport;
+                    drawMarkersForCurrentPage(viewport);
+                    hideMarkerPopup();
                 }).catch(err => {
                     console.error('Error rendering page:', err);
                     updateStatus('Error rendering page: ' + (err.message || 'Unknown error'));
@@ -167,34 +225,107 @@
         }
 
         markerCanvas.addEventListener('click', (event) => {
-            if (!pdfDoc) return;
+            if (!pdfDoc || !lastViewport) return;
+
             const rect = markerCanvas.getBoundingClientRect();
-            const x = (event.clientX - rect.left) / currentScale; // Scale click back to PDF original scale for comparison
-            const y = (event.clientY - rect.top) / currentScale;
+            const clickX = event.clientX - rect.left;
+            const clickY = event.clientY - rect.top;
+            const normalizedX = clickX / rect.width;
+            const normalizedY = clickY / rect.height;
 
-            const viewport = pdfDoc.getPage(currentPage).then(page => page.getViewport({ scale: 1.0 })); // Get unscaled viewport
-            viewport.then(vp => {
-                const clickedPdfX = x / vp.width; // Normalized click coordinates
-                const clickedPdfY = y / vp.height;
+            const baseSize = Math.min(lastViewport.width, lastViewport.height);
+            const markerRadius = Math.max(8, baseSize * 0.02);
+            const hitRadius = (markerRadius * 1.2) / lastViewport.width;
 
-                let clickedMarker = null;
-                const markerHitRadius = 0.02; // Normalized hit radius (2% of viewport)
+            let clickedMarker = null;
+            markersData.forEach(marker => {
+                const markerPageNum = parseInt(marker.page_num, 10) || 1;
+                if (markerPageNum !== currentPage) {
+                    return;
+                }
 
-                markersData.forEach(marker => {
-                    const markerPageNum = parseInt(marker.page_num, 10) || 1;
-                    if (markerPageNum === currentPage) {
-                        const dx = marker.x - clickedPdfX;
-                        const dy = marker.y - clickedPdfY;
-                        if (Math.sqrt(dx * dx + dy * dy) < markerHitRadius) {
-                            clickedMarker = marker;
-                        }
-                    }
-                });
-
-                if (clickedMarker) {
-                    window.location.href = `/defect/${clickedMarker.defect_id}`;
+                const dx = marker.x - normalizedX;
+                const dy = marker.y - normalizedY;
+                if (Math.sqrt(dx * dx + dy * dy) <= hitRadius) {
+                    clickedMarker = marker;
                 }
             });
+
+            if (clickedMarker) {
+                const canvasX = clickedMarker.x * markerCanvas.width;
+                const canvasY = clickedMarker.y * markerCanvas.height;
+                showMarkerPopup(clickedMarker, canvasX, canvasY);
+            } else {
+                hideMarkerPopup();
+            }
+        });
+
+        function showMarkerPopup(marker, canvasX, canvasY) {
+            if (!markerPopup || !marker) return;
+
+            const description = (marker.description || '').trim();
+            markerPopupLink.textContent = description || `Defect #${marker.defect_id}`;
+            markerPopupLink.href = `/defect/${marker.defect_id}`;
+            markerPopupAuthor.textContent = `Created by: ${marker.author || 'Unknown author'}`;
+            markerPopupDate.textContent = `Created on: ${marker.creation_date || 'Unknown date'}`;
+
+            markerPopup.style.opacity = '0';
+            markerPopup.classList.remove('hidden');
+
+            requestAnimationFrame(() => {
+                const popupRect = markerPopup.getBoundingClientRect();
+                const containerRect = pdfContainer.getBoundingClientRect();
+                const arrow = markerPopup.querySelector('[data-marker-arrow]');
+
+                if (arrow) {
+                    arrow.style.transition = 'transform 150ms ease';
+                    arrow.style.bottom = '-0.5rem';
+                    arrow.style.top = 'auto';
+                    arrow.style.transform = 'translateX(-50%) rotate(45deg)';
+                }
+
+                let left = canvasX - popupRect.width / 2;
+                let top = canvasY - popupRect.height - 18;
+
+                if (left < 8) {
+                    left = 8;
+                }
+                if (left + popupRect.width > containerRect.width - 8) {
+                    left = containerRect.width - popupRect.width - 8;
+                }
+
+                if (top < 8) {
+                    top = canvasY + 18;
+                    if (arrow) {
+                        arrow.style.top = '-0.5rem';
+                        arrow.style.bottom = 'auto';
+                        arrow.style.transform = 'translateX(-50%) rotate(225deg)';
+                    }
+                }
+
+                markerPopup.style.left = `${left}px`;
+                markerPopup.style.top = `${top}px`;
+                markerPopup.style.opacity = '1';
+            });
+        }
+
+        document.addEventListener('click', (event) => {
+            if (!markerPopup || markerPopup.classList.contains('hidden')) return;
+
+            const target = event.target;
+            if (target === markerCanvas) {
+                return;
+            }
+
+            if (markerPopup.contains(target)) {
+                return;
+            }
+
+            hideMarkerPopup();
+        });
+
+        window.addEventListener('resize', () => {
+            hideMarkerPopup();
         });
 
         prevPageButton.addEventListener('click', () => {
@@ -203,7 +334,7 @@
         nextPageButton.addEventListener('click', () => {
             if (currentPage < pdfDoc.numPages) renderPage(currentPage + 1);
         });
-        
+
         loadPDF();
     });
 </script>

@@ -16,7 +16,7 @@ import io
 from weasyprint import HTML
 from pdf2image import convert_from_path # Ensure this is present
 import logging
-from sqlalchemy import inspect
+from sqlalchemy import inspect, func
 import tempfile
 from dotenv import load_dotenv
 load_dotenv()
@@ -1302,16 +1302,52 @@ def view_drawing(project_id, drawing_id):
     if not drawing or drawing.project_id != project_id:
         flash('Drawing not found.', 'error')
         return redirect(url_for('project_detail', project_id=project_id))
-    markers = DefectMarker.query.filter_by(drawing_id=drawing_id).all()
-    # Serialize markers
-    markers_data = [
-        {
+    markers_query = (
+        DefectMarker.query
+        .join(Defect)
+        .filter(
+            DefectMarker.drawing_id == drawing_id,
+            func.lower(Defect.status) == 'open'
+        )
+    )
+
+    access_role = (access.role or current_user.role or '').lower()
+    if access_role == 'expert':
+        markers_query = markers_query.filter(Defect.creator_id == current_user.id)
+
+    markers = markers_query.all()
+
+    markers_data = []
+    for marker in markers:
+        defect = marker.defect
+        if not defect:
+            continue
+        creator = defect.creator
+        creator_name = None
+        if creator:
+            creator_name = creator.name.strip() if getattr(creator, 'name', None) else None
+            if not creator_name:
+                creator_name = creator.username
+
+        creation_display = None
+        if defect.creation_date:
+            try:
+                creation_display = defect.creation_date.strftime('%b %d, %Y %H:%M')
+            except Exception:
+                creation_display = defect.creation_date.isoformat()
+
+        markers_data.append({
             'defect_id': marker.defect_id,
             'x': marker.x,
             'y': marker.y,
-            'description': marker.defect.description
-        } for marker in markers
-    ]
+            'page_num': getattr(marker, 'page_num', 1),
+            'description': defect.description or 'No description provided',
+            'status': defect.status,
+            'is_open': (defect.status or '').lower() == 'open',
+            'author': creator_name or 'Unknown author',
+            'creation_date': creation_display or 'Unknown date'
+        })
+
     return render_template('view_drawing.html', drawing=drawing, markers=markers_data, user_role=access.role)
 
 @app.route('/project/<int:project_id>/add_defect', methods=['GET', 'POST'])
