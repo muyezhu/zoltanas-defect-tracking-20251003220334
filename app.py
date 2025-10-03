@@ -475,9 +475,49 @@ def accept_invite(token):
 @app.route('/')
 @login_required
 def index():
-    # Get project IDs where the user has access (either as creator or assigned)
+    # Get project IDs where the user has access
     project_ids = [access.project_id for access in current_user.projects]
-    projects = Project.query.filter(Project.id.in_(project_ids)).all()
+    if not project_ids:
+        return render_template('project_list.html', projects=[])
+
+    # Subquery to count open defects for each project.
+    open_defects_sq = db.session.query(
+        Defect.project_id,
+        db.func.count(Defect.id).label('open_defects_count')
+    ).filter(Defect.status == 'open').group_by(Defect.project_id).subquery()
+
+    # Subquery to count open defects that have at least one comment.
+    open_defects_with_reply_sq = db.session.query(
+        Defect.project_id,
+        db.func.count(Defect.id).label('open_defects_with_reply_count')
+    ).filter(Defect.status == 'open', Defect.comments.any()).group_by(Defect.project_id).subquery()
+
+    # Subquery to count open checklists. A checklist is considered open if it has at least one item that is not checked.
+    open_checklists_sq = db.session.query(
+        Checklist.project_id,
+        db.func.count(db.distinct(Checklist.id)).label('open_checklists_count')
+    ).join(ChecklistItem).filter(ChecklistItem.is_checked == False).group_by(Checklist.project_id).subquery()
+
+    # Main query to get projects and join the calculated stats.
+    projects_with_stats = db.session.query(
+        Project,
+        db.func.coalesce(open_defects_sq.c.open_defects_count, 0),
+        db.func.coalesce(open_defects_with_reply_sq.c.open_defects_with_reply_count, 0),
+        db.func.coalesce(open_checklists_sq.c.open_checklists_count, 0)
+    ).filter(Project.id.in_(project_ids)) \
+    .outerjoin(open_defects_sq, Project.id == open_defects_sq.c.project_id) \
+    .outerjoin(open_defects_with_reply_sq, Project.id == open_defects_with_reply_sq.c.project_id) \
+    .outerjoin(open_checklists_sq, Project.id == open_checklists_sq.c.project_id) \
+    .all()
+
+    # Process results into a more usable format for the template by attaching stats to project objects.
+    projects = []
+    for project, open_defects, open_defects_with_reply, open_checklists in projects_with_stats:
+        project.open_defects = open_defects
+        project.open_defects_with_reply = open_defects_with_reply
+        project.open_checklists = open_checklists
+        projects.append(project)
+
     return render_template('project_list.html', projects=projects)
 
 @app.errorhandler(413)

@@ -23,6 +23,12 @@
             </div>
         </div>
 
+        <div class="text-sm text-gray-600 space-y-1 mb-4">
+            <p>open defects: <span class="font-semibold">{{ project.open_defects }}</span></p>
+            <p>open defects with reply: <span class="font-semibold">{{ project.open_defects_with_reply }}</span></p>
+            <p>open checklists: <span class="font-semibold">{{ project.open_checklists }}</span></p>
+        </div>
+
         {% if project.drawings and project.drawings|length > 0 %}
             <div class="mt-4 border-t border-gray-200 pt-4">
                 <div class="space-y-1">

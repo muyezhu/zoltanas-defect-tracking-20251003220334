@@ -254,10 +254,10 @@ class TestDefectMarkerManagement(unittest.TestCase): # Will add Attachment tests
     # --- Defect Attachment Tests ---
 
     @patch('app.create_thumbnail')
-    @patch('app.ensure_thumbnail_directory')
-    @patch('os.chmod') # To prevent chmod errors on BytesIO during save mock
-    @patch('builtins.open', new_callable=mock_open) # Mock open for file.save()
-    def test_add_attachment_successfully_as_worker(self, mock_file_open, mock_os_chmod, mock_ensure_thumb_dir, mock_create_thumb):
+    @patch('app.ensure_attachment_paths')
+    @patch('os.chmod')
+    @patch('builtins.open', new_callable=mock_open)
+    def test_add_attachment_successfully_as_worker(self, mock_file_open, mock_os_chmod, mock_ensure_attachment_paths, mock_create_thumb):
         self.login_user(username='test_worker', password='password')
 
         defect = Defect(project_id=self.project_id, description="Defect for attachment", creator_id=self.worker_user_id, creation_date=datetime.now())
@@ -268,11 +268,12 @@ class TestDefectMarkerManagement(unittest.TestCase): # Will add Attachment tests
 
         data = {
             'attachment_file': (dummy_file_bytes, dummy_filename),
-            # 'csrf_token': 'test-csrf-token' # WTF_CSRF_ENABLED is False
         }
 
-        # Mock return value for ensure_thumbnail_directory if it's used to construct paths directly
-        mock_ensure_thumb_dir.return_value = os.path.join(self.app.config['UPLOAD_FOLDER'], 'thumbnails')
+        # Mock return value for ensure_attachment_paths
+        img_dir = os.path.join(self.app.static_folder, 'uploads', 'attachments_img')
+        thumb_dir = os.path.join(img_dir, 'thumbnails')
+        mock_ensure_attachment_paths.return_value = (img_dir, thumb_dir)
 
         response = self.client.post(
             url_for('add_defect_attachment', defect_id=defect.id),
@@ -289,28 +290,19 @@ class TestDefectMarkerManagement(unittest.TestCase): # Will add Attachment tests
         attachment = Attachment.query.filter_by(defect_id=defect.id).first()
         self.assertIsNotNone(attachment)
         self.assertIn(dummy_filename, attachment.file_path)
-        self.assertTrue(attachment.file_path.startswith('images/'))
-        self.assertTrue(attachment.thumbnail_path.startswith('images/thumbnails/thumb_'))
+        self.assertTrue(attachment.file_path.startswith('uploads/attachments_img/'))
+        self.assertTrue(attachment.thumbnail_path.startswith('uploads/attachments_img/thumbnails/thumb_'))
         self.assertIn(dummy_filename, attachment.thumbnail_path)
 
-        # Assert that create_thumbnail was called (or the mocks for file saving within it)
-        mock_ensure_thumb_dir.assert_called_once()
-        # The actual save path for original is app.config['UPLOAD_FOLDER'] + unique_filename_base
-        # The actual save path for thumbnail is thumbnail_dir + thumbnail_filename_base
-        # We need to ensure create_thumbnail is called with appropriate paths.
-        # Since file.save is mocked by mock_open, we check if it was called.
-        mock_file_open.assert_called() # Check if BytesIO.save (which is `file.save` in app code) was called by werkzeug's FileStorage save
+        mock_ensure_attachment_paths.assert_called_once_with('attachments_img')
+        mock_file_open.assert_called()
         mock_create_thumb.assert_called_once()
-        # Example of asserting arguments if needed:
-        # args_create_thumb, _ = mock_create_thumb.call_args
-        # self.assertTrue(args_create_thumb[0].endswith(dummy_filename)) # original_save_path
-        # self.assertTrue(args_create_thumb[1].startswith(os.path.join(self.app.config['UPLOAD_FOLDER'], 'thumbnails', 'thumb_'))) # thumbnail_save_path
 
     @patch('app.create_thumbnail')
-    @patch('app.ensure_thumbnail_directory')
+    @patch('app.ensure_attachment_paths')
     @patch('os.chmod')
     @patch('builtins.open', new_callable=mock_open)
-    def test_add_attachment_invalid_file_type(self, mock_file_open, mock_os_chmod, mock_ensure_thumb_dir, mock_create_thumb):
+    def test_add_attachment_invalid_file_type(self, mock_file_open, mock_os_chmod, mock_ensure_attachment_paths, mock_create_thumb):
         self.login_user(username='test_worker', password='password')
 
         defect = Defect(project_id=self.project_id, description="Defect for invalid attachment", creator_id=self.worker_user_id, creation_date=datetime.now())
@@ -339,7 +331,7 @@ class TestDefectMarkerManagement(unittest.TestCase): # Will add Attachment tests
         self.assertEqual(attachment_count, 0)
 
         mock_create_thumb.assert_not_called()
-        mock_ensure_thumb_dir.assert_not_called() # Should not be called if file type check fails early
+        mock_ensure_attachment_paths.assert_not_called() # Should not be called if file type check fails early
 
     @patch('os.remove')
     @patch('os.path.exists')
