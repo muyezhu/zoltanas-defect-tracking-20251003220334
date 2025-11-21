@@ -1,12 +1,13 @@
 import os
 import sys
 import tempfile
+from datetime import datetime
 import pytest
 
 # Add the project root directory to the Python path
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
-from app import app, db, User, Project, Defect, ProjectAccess, bcrypt
+from app import app, db, User, Project, Defect, Drawing, DefectMarker, ProjectAccess, bcrypt
 
 @pytest.fixture
 def client():
@@ -17,6 +18,8 @@ def client():
 
     with app.test_client() as client:
         with app.app_context():
+            # Ensure the database is clean for this test
+            db.drop_all()
             db.create_all()
         yield client
 
@@ -765,3 +768,101 @@ def test_manage_access_shows_newly_invited_existing_user(client, mail):
     # for row_html in user_target_rows:
     #     assert project_target_only.name not in row_html
     # For now, the direct `not in` for the specific cell content of the unmanaged project is the primary check.
+
+def test_view_drawing_role_based_markers(client):
+    """
+    Tests that the view_drawing route shows the correct defect markers
+    based on the logged-in user's role and defect status.
+    """
+    with app.app_context():
+
+        # 1. Create Users with different roles
+        admin = User(username='marker_admin@test.com', email='marker_admin@test.com', password=bcrypt.generate_password_hash('pw').decode('utf-8'), role='admin', status='active', name='Marker Admin', company='TestCo')
+        expert1 = User(username='marker_expert1@test.com', email='marker_expert1@test.com', password=bcrypt.generate_password_hash('pw').decode('utf-8'), role='expert', status='active', name='Marker Expert 1', company='TestCo')
+        expert2 = User(username='marker_expert2@test.com', email='marker_expert2@test.com', password=bcrypt.generate_password_hash('pw').decode('utf-8'), role='expert', status='active', name='Marker Expert 2', company='TestCo')
+        contractor = User(username='marker_contractor@test.com', email='marker_contractor@test.com', password=bcrypt.generate_password_hash('pw').decode('utf-8'), role='contractor', status='active', name='Marker Contractor', company='TestCo')
+        db.session.add_all([admin, expert1, expert2, contractor])
+        db.session.commit()
+
+        # 2. Create Project, Drawing, and grant access
+        project = Project(name='Marker Test Project')
+        db.session.add(project)
+        db.session.commit()
+
+        drawing = Drawing(project_id=project.id, name='Test Drawing', file_path='drawings/test.pdf')
+        db.session.add(drawing)
+        db.session.commit()
+
+        users = [admin, expert1, expert2, contractor]
+        for user in users:
+            access = ProjectAccess(user_id=user.id, project_id=project.id, role=user.role)
+            db.session.add(access)
+        db.session.commit()
+
+        # 3. Create Defects and Markers
+        # - An open defect by expert1
+        defect_open_expert1 = Defect(project_id=project.id, description='Open by Expert 1', creator_id=expert1.id, status='open', creation_date=datetime.utcnow())
+        # - An open defect by expert2
+        defect_open_expert2 = Defect(project_id=project.id, description='Open by Expert 2', creator_id=expert2.id, status='open', creation_date=datetime.utcnow())
+        # - A closed defect by expert1
+        defect_closed_expert1 = Defect(project_id=project.id, description='Closed by Expert 1', creator_id=expert1.id, status='closed', creation_date=datetime.utcnow())
+        db.session.add_all([defect_open_expert1, defect_open_expert2, defect_closed_expert1])
+        db.session.commit()
+
+        # Create markers for each defect
+        marker1 = DefectMarker(defect_id=defect_open_expert1.id, drawing_id=drawing.id, x=0.1, y=0.1)
+        marker2 = DefectMarker(defect_id=defect_open_expert2.id, drawing_id=drawing.id, x=0.2, y=0.2)
+        marker3 = DefectMarker(defect_id=defect_closed_expert1.id, drawing_id=drawing.id, x=0.3, y=0.3)
+        db.session.add_all([marker1, marker2, marker3])
+        db.session.commit()
+        
+        # Store IDs to use them outside the app_context
+        project_id = project.id
+        drawing_id = drawing.id
+
+    # --- 4. Test Scenarios ---
+
+    # Scenario A: Logged in as Expert 1
+    client.post('/login', data={'username': 'marker_expert1@test.com', 'password': 'pw'}, follow_redirects=True)
+    response = client.get(f'/project/{project_id}/drawing/{drawing_id}')
+    assert response.status_code == 200
+    # Expert 1 should only see their own OPEN defect marker
+    assert b'Open by Expert 1' in response.data
+    assert b'Open by Expert 2' not in response.data
+    assert b'Closed by Expert 1' not in response.data
+    client.get('/logout')
+
+    # Scenario B: Logged in as Expert 2
+    client.post('/login', data={'username': 'marker_expert2@test.com', 'password': 'pw'}, follow_redirects=True)
+    response = client.get(f'/project/{project_id}/drawing/{drawing_id}')
+    assert response.status_code == 200
+    # Expert 2 should only see their own OPEN defect marker
+    assert b'Open by Expert 1' not in response.data
+    assert b'Open by Expert 2' in response.data
+    assert b'Closed by Expert 1' not in response.data
+    client.get('/logout')
+
+    # Scenario C: Logged in as Admin
+    client.post('/login', data={'username': 'marker_admin@test.com', 'password': 'pw'}, follow_redirects=True)
+    response = client.get(f'/project/{project_id}/drawing/{drawing_id}')
+    assert response.status_code == 200
+    # Admin should see ALL OPEN defect markers
+    assert b'Open by Expert 1' in response.data
+    assert b'Open by Expert 2' in response.data
+    # Admin should NOT see closed defect markers
+    assert b'Closed by Expert 1' not in response.data
+    # Check for new data fields in the response
+    assert b'Marker Expert 1' in response.data # creator_name
+    assert datetime.utcnow().strftime('%Y-%m-%d').encode('utf-8') in response.data # creation_date
+    client.get('/logout')
+
+    # Scenario D: Logged in as Contractor
+    client.post('/login', data={'username': 'marker_contractor@test.com', 'password': 'pw'}, follow_redirects=True)
+    response = client.get(f'/project/{project_id}/drawing/{drawing_id}')
+    assert response.status_code == 200
+    # Contractor should see ALL OPEN defect markers
+    assert b'Open by Expert 1' in response.data
+    assert b'Open by Expert 2' in response.data
+    # Contractor should NOT see closed defect markers
+    assert b'Closed by Expert 1' not in response.data
+    client.get('/logout')

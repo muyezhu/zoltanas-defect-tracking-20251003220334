@@ -1302,16 +1302,37 @@ def view_drawing(project_id, drawing_id):
     if not drawing or drawing.project_id != project_id:
         flash('Drawing not found.', 'error')
         return redirect(url_for('project_detail', project_id=project_id))
-    markers = DefectMarker.query.filter_by(drawing_id=drawing_id).all()
-    # Serialize markers
+
+    # Query for markers on the current drawing, joining with defects and their creators
+    markers_query = DefectMarker.query.options(
+        db.joinedload(DefectMarker.defect).joinedload(Defect.creator)
+    ).filter(DefectMarker.drawing_id == drawing_id)\
+     .join(DefectMarker.defect)\
+     .filter(Defect.status == 'open')
+
+    # Role-based filtering for defects
+    if current_user.role == 'expert':
+        markers_query = markers_query.filter(Defect.creator_id == current_user.id)
+    
+    # For 'admin', 'contractor', 'supervisor', they see all open defects, so no extra filter is needed.
+    
+    markers = markers_query.all()
+
+    # Serialize markers with additional data for the popup card
     markers_data = [
         {
-            'defect_id': marker.defect_id,
+            'defect_id': marker.defect.id,
             'x': marker.x,
             'y': marker.y,
-            'description': marker.defect.description
+            'page_num': getattr(marker, 'page_num', 1),
+            'description': marker.defect.description,
+            'creator_name': marker.defect.creator.name if marker.defect.creator else 'N/A',
+            'creation_date': marker.defect.creation_date.strftime('%Y-%m-%d') if marker.defect.creation_date else 'N/A',
+            'status': marker.defect.status,
+            'is_closed': marker.defect.status == 'closed'
         } for marker in markers
     ]
+    
     return render_template('view_drawing.html', drawing=drawing, markers=markers_data, user_role=access.role)
 
 @app.route('/project/<int:project_id>/add_defect', methods=['GET', 'POST'])
